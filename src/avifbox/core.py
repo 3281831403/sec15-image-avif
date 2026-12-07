@@ -88,7 +88,11 @@ def parse_file(document):
     brands = []
     for brand in compatible:
         token = _token(brand, "ftyp")
+        if token in brands:
+            raise Reject("ftyp")
         brands.append(token)
+    if major not in brands:
+        raise Reject("ftyp")
 
     meta = document["meta"]
     if not isinstance(meta, dict) or set(meta) != {"primary", "items", "props"}:
@@ -112,6 +116,8 @@ def parse_file(document):
         if set(raw) != expected:
             raise Reject("item")
         identifier = _count(raw["id"], 1, 16, "item")
+        if identifier in kept:
+            raise Reject("item")
         size = _count(raw["size"], 0, MAX_SIZE, "item")
         if not isinstance(raw["alpha"], bool):
             raise Reject("item")
@@ -135,7 +141,7 @@ def parse_file(document):
         order.append(identifier)
     if primary not in kept:
         raise Reject("meta")
-    if kept[primary]["type"] not in ("av01",):
+    if kept[primary]["type"] not in TYPES:
         raise Reject("meta")
     alphas = [item for item in kept.values() if item["alpha"]]
     if len(alphas) > 1:
@@ -151,6 +157,8 @@ def parse_file(document):
         if not isinstance(raw, dict) or set(raw) != {"item", "ispe", "pixi"}:
             raise Reject("item")
         identifier = _count(raw["item"], 1, 16, "item")
+        if identifier not in kept:
+            raise Reject("item")
         if identifier in resolved:
             raise Reject("item")
         ispe = raw["ispe"]
@@ -159,7 +167,7 @@ def parse_file(document):
         width = _power(ispe["w"], "item")
         height = _power(ispe["h"], "item")
         pixi = _count(raw["pixi"], 0, 16, "item")
-        if pixi < 8:
+        if pixi not in PIXIS:
             raise Reject("item")
         resolved[identifier] = {"ispe": {"w": width, "h": height}, "pixi": pixi}
     for identifier, item in kept.items():
@@ -174,6 +182,8 @@ def parse_file(document):
             raise Reject("grid")
         grid = item["grid"]
         if len(grid["tiles"]) != grid["rows"] * grid["cols"]:
+            raise Reject("grid")
+        if len(set(grid["tiles"])) != len(grid["tiles"]):
             raise Reject("grid")
         for tile in grid["tiles"]:
             if not isinstance(tile, int) or isinstance(tile, bool):
@@ -224,7 +234,7 @@ def grid_dims(document, item, uniform=True):
         raise Reject("grid")
     width = max(entry["w"] for entry in sizes)
     height = max(entry["h"] for entry in sizes)
-    return {"width": grid["rows"] * width, "height": grid["cols"] * height}
+    return {"width": grid["cols"] * width, "height": grid["rows"] * height}
 
 
 def item_dims(document, item, uniform=True):
@@ -259,7 +269,7 @@ def _reject(stage, reason, policy):
         "state": "rejected",
         "stage": stage,
         "reason": reason,
-        "stages": list(STAGES),
+        "stages": list(STAGES[: STAGES.index(stage) + 1]),
         "policy": policy,
         "primary": 0,
         "items": 0,
@@ -283,7 +293,7 @@ def check_file(document, policy=DEFAULT_POLICY):
         state = parse_file(document)
     except Reject as exc:
         return _reject(exc.stage, reasons[exc.stage], policy)
-    uniform = policy == "relaxed"
+    uniform = policy == "strict"
     try:
         dims = item_dims(document, state["items"][state["primary"]], uniform)
         pixels = pixel_budget(document, uniform)
